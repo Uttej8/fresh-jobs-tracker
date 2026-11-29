@@ -46,6 +46,7 @@ a.apply{background:var(--ac);color:#fff;text-decoration:none;text-align:center;b
 <script>
 
 const CFG={url:'https://xjqfmfbshfdaxjrrffuh.supabase.co',key:'sb_publishable_WSygjuohJadasaSH-QdRrA__j1MzzO7'};
+
 // ==================================
 let COLS='company,title,location,workplace_type,freshness,freshness_label,new_this_session,possible_repost,application_url,source_id,location_confidence,salary,salary_max,salary_period,industry,posted_at,first_detected_at,profile_names';
 const $=id=>document.getElementById(id),RANK={last_3h:0,last_24h:1,last_3d:2,last_7d:3,older:4};
@@ -90,7 +91,7 @@ async function load(){
 function filtered(){
   const q=$('q').value.toLowerCase(),fr=+$('fr').value,wp=$('wp').value,src=$('src').value,ind=$('ind').value,sl=$('sl').value,pf=$('pf').value;
   let f=jobs.filter(j=>{const k=j.application_url;
-    if(!$('sa').checked&&AP.has(k))return false;if(!$('sh').checked&&st.hidden[k])return false;
+    if(!$('sa').checked&&AP.has(k))return false;if(!$('sh').checked&&hc(j.company))return false;if(!$('sh').checked&&st.hidden[k])return false;
     if(!$('un').checked&&j.location_confidence==='unclear')return false;if($('nw').checked&&!j.new_this_session)return false;
     if((RANK[j.freshness]??4)>fr)return false;if(wp&&j.workplace_type!==wp)return false;if(src&&j.source_id!==src)return false;if(ind&&j.industry!==ind)return false;if(pf&&!(j.profile_names||'').split(', ').includes(pf))return false;
     if(sl==='listed'&&j.salary==='Not listed')return false;if(sl&&sl!=='listed'&&!(j.salary_period==='year'&&+j.salary_max>=+sl))return false;
@@ -101,13 +102,13 @@ function filtered(){
   if(s==='company')f=[...f].sort((a,b)=>a.company.localeCompare(b.company));
   return f}
 function card(j){const u=j.application_url,k=encodeURIComponent(u),ap=AP.get(u),listed=j.salary&&j.salary!=='Not listed';
-  return `<article class="job${ap||st.hidden[u]?' done':''}"><div class="jl"><h3>${esc(j.title)}</h3><p class="m">${esc(j.company)} · ${esc(j.location||'No location')}</p>
+  return `<article class="job${ap||st.hidden[u]||hc(j.company)?' done':''}"><div class="jl"><h3>${esc(j.title)}</h3><p class="m">${esc(j.company)} · ${esc(j.location||'No location')}</p>
   <span class="b ${RANK[j.freshness]<=1?'hot':''}">${esc(j.freshness_label)}</span>${j.new_this_session?'<span class="b hot">NEW</span>':''}<span class="b">${esc(j.workplace_type)}</span>
   ${j.industry&&j.industry!=='Unknown'?`<span class="b">${esc(j.industry)}</span>`:''}<span class="b ${listed?'hot':'mu'}">${listed?esc(j.salary):'Salary not listed'}</span>
   ${j.location_confidence==='unclear'?'<span class="b warn">location unclear</span>':''}${j.possible_repost?'<span class="b warn">possible repost</span>':''}${ap?`<span class="b hot">✓ Applied · ${esc(ap.folder)}</span>`:''}
   <p class="m s">${esc(j.posted_at?'Posted '+fmt(j.posted_at):'First seen '+fmt(j.first_detected_at))}</p></div>
   <div class="ja"><a class="apply" data-k="${k}" href="${esc(u)}" target="_blank" rel="noopener noreferrer">Apply</a><div class="r2">
-  <button data-a="${ap?'undo':'mark'}" data-k="${k}">${ap?'Undo applied':'Mark applied'}</button><button data-a="hide" data-k="${k}">${st.hidden[u]?'Unhide':'Hide '+EYE}</button></div></div></article>`}
+  <button data-a="${ap?'undo':'mark'}" data-k="${k}">${ap?'Undo applied':'Mark applied'}</button><button data-a="hide" data-k="${k}">${st.hidden[u]?'Unhide':'Hide '+EYE}</button></div><button class="lk" data-a="hideco" data-c="${esc(j.company)}">${hc(j.company)?'Unhide':'Hide'} all from ${esc(j.company)}</button></div></article>`}
 function render(){
   AP=new Map(V.entries.map(e=>[e.url,e]));const f=filtered();
   $('cnt').textContent=f.length+' jobs';$('msg').textContent=f.length?'':'No jobs match these filters.';
@@ -145,13 +146,14 @@ function exportCSV(){const r=xr();if(!r.length){toast('Nothing to export for tha
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(x=>x.map(q).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
   a.download=`applied_jobs_${xs}_to_${xe}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000);toast('Exported '+r.length+' links')}
 /* ---- events ---- */
-const job=k=>by[decodeURIComponent(k)],pend=j=>({url:j.application_url,company:j.company,title:j.title,location:j.location,salary:j.salary,source:j.source_id,folder:(j.profile_names||'').split(', ')[0]||'General',t:Date.now()});
+const hc=c=>(st.hco||{})[c],job=k=>by[decodeURIComponent(k)],pend=j=>({url:j.application_url,company:j.company,title:j.title,location:j.location,salary:j.salary,source:j.source_id,folder:(j.profile_names||'').split(', ')[0]||'General',t:Date.now()});
 document.addEventListener('click',ev=>{
   const ap=ev.target.closest('a.apply');if(ap){const j=job(ap.dataset.k);if(j&&!AP.has(j.application_url)&&!P.some(p=>p.url===j.application_url)){P.push(pend(j));away=false;saveAll();setTimeout(render,600)}return}
   const t=ev.target.closest('[data-a],[data-v]');if(!t)return;const a=t.dataset.a,v=t.dataset.v,id=t.dataset.id;
   if(t.parentElement.classList.contains('tabs')){view=v;$('jv').hidden=$('fl').hidden=v!=='jobs';$('vv').hidden=v!=='vault';$('cnt').hidden=v!=='jobs';document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b===t));render();return}
   if(a==='mark'){const j=job(t.dataset.k);P.unshift({...pend(j),t:0});saveAll();render();ask()}
   else if(a==='undo'){const u=decodeURIComponent(t.dataset.k);V.entries=V.entries.filter(e=>e.url!==u);saveAll();render()}
+  else if(a==='hideco'){const c=t.dataset.c;st.hco=st.hco||{};st.hco[c]?delete st.hco[c]:st.hco[c]=1;saveAll();render()}
   else if(a==='hide'){const u=decodeURIComponent(t.dataset.k);st.hidden[u]?delete st.hidden[u]:st.hidden[u]=1;saveAll();render()}
   else if(a==='yes'){const e=save(P[0],P[0].folder||'General');next();toast('Marked applied · '+e.folder,e.id)}
   else if(a==='no')next();

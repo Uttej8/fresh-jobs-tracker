@@ -219,6 +219,7 @@ def main() -> int:
     deadline = t0 + BUDGET_S
     tot = Counter()
     errors, rejected, emp_drop, funnel = Counter(), set(), Counter(), Counter()
+    per = {}     # per-vendor totals for this run, saved in collection_runs.by_source
     ok_rows, fail_rows, off_rows, job_buf, close_buf = [], [], [], [], []
 
     def flush(force=False):
@@ -243,13 +244,16 @@ def main() -> int:
         for f in as_completed(futs):
             r = f.result()
             b = r['board']
+            pc = per.setdefault(b['source_id'], Counter())
             if r['skipped']:
                 tot['skipped'] += 1
+                pc['boards_skipped'] += 1
                 continue
             base = {'source_id': b['source_id'], 'board_token': b['board_token'],     # no id: it is GENERATED ALWAYS
                     'company_name': b['company_name'], 'last_checked_at': now()}
             if r['error']:
                 tot['failed'] += 1
+                pc['boards_failed'] += 1
                 errors[r['error'].split(':')[0] + (f" {r['status']}" if r['status'] else '')] += 1
                 # 429 = "slow down", not "dead": it must never count toward auto-disable
                 fails = (b.get('consecutive_failures') or 0) + (0 if r['status'] == 429 else 1)
@@ -264,6 +268,10 @@ def main() -> int:
                     log.warning('%s/%s FAILED %s', b['source_id'], b['board_token'], r['error'])
                 continue
             tot['ok'] += 1
+            pc['boards_ok'] += 1
+            for k in ('fetched', 'matched', 'inserted', 'updated', 'details'):
+                pc[k] += r[k]
+            pc['closed'] += len(r['close_ids'])
             for k in ('fetched', 'matched', 'inserted', 'updated', 'details'):
                 tot[k] += r[k]
             tot['closed'] += len(r['close_ids'])
@@ -301,7 +309,8 @@ def main() -> int:
         'matched': tot['matched'], 'inserted': tot['inserted'], 'updated': tot['updated'], 'closed': tot['closed'],
         'error': summary, 'rejected_location': tot['rejected'], 'rejected_samples': sorted(rejected)[:12],
         'boards_ok': tot['ok'], 'boards_failed': tot['failed'], 'boards_skipped': tot['skipped'],
-        'boards_disabled': tot['disabled'], 'detail_fetches': tot['details'], 'duration_s': dur}).execute()
+        'boards_disabled': tot['disabled'], 'detail_fetches': tot['details'], 'duration_s': dur,
+        'by_source': {k: dict(v) for k, v in per.items()}}).execute()
     if os.environ.get('HOUSEKEEPING', 'off').lower() == 'on':     # automatic deletion is OFF by default
         try:
             cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()

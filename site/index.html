@@ -21,7 +21,7 @@ main{max-width:980px;margin:auto;padding:16px 18px 60px}
 a.apply{background:var(--ac);color:#fff;text-decoration:none;text-align:center;border-radius:12px;padding:11px 14px;font-weight:700;font-size:16px;transition:.15s}a.apply:hover{background:var(--ah)}
 #msg{padding:30px 0;text-align:center;color:var(--mu)}#msg:empty{display:none}.pri{background:var(--ac);border-color:var(--ac);color:#fff;font-weight:700}.pri:hover{background:var(--ah)}
 .lk{background:none;border:0;color:var(--mu);text-decoration:underline;padding:4px 8px;font-size:13px}
-#md{position:fixed;inset:0;z-index:20;background:#0009;backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px}#md[hidden]{display:none}
+#md,#hm{position:fixed;inset:0;z-index:20;background:#0009;backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px}#md[hidden],#hm[hidden]{display:none}
 .mc{background:var(--sf);border:1px solid var(--bd);border-radius:20px;padding:24px;max-width:440px;width:100%;box-shadow:0 20px 60px #0008}.mc h2{margin:2px 0 8px}.mt{margin:0 0 14px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 18px}.chip{border-radius:99px;padding:5px 12px;font-size:13px}.chip.on{background:var(--ac);border-color:var(--ac);color:#fff}.chips input{width:130px;border-radius:99px;padding:5px 12px;font-size:13px}
 .btns{display:flex;gap:10px}.btns button{flex:1;padding:11px;font-size:16px}.sub{text-align:center;margin:12px 0 0}
@@ -40,9 +40,9 @@ a.apply{background:var(--ac);color:#fff;text-decoration:none;text-align:center;b
 <select id="wp"><option value="">All workplaces</option><option>remote</option><option>hybrid</option><option>onsite</option><option>unspecified</option></select>
 <select id="ind"><option value="">All industries</option></select><select id="src"><option value="">All sources</option></select>
 <select id="so"><option value="">Sort: Recent</option><option value="posted">Sort: Posted date</option><option value="salary">Sort: Salary</option><option value="company">Sort: Company A-Z</option></select></div>
-<div class="row"><label><input id="nw" type="checkbox"> New this session</label><label><input id="un" type="checkbox" checked> Unclear locations</label><label><input id="sa" type="checkbox"> Show applied</label><label><input id="sh" type="checkbox"> Show hidden</label></div></div></header>
+<div class="row"><label><input id="nw" type="checkbox"> New this session</label><label><input id="un" type="checkbox" checked> Unclear locations</label><label><input id="sa" type="checkbox"> Show applied</label><label><input id="sh" type="checkbox"> Show hidden</label><button id="hb" class="lk" hidden></button></div></div></header>
 <main><div id="jv"><div id="msg">Loading...</div><div id="list"></div><button id="more" hidden>Show more</button></div><div id="vv" hidden></div></main>
-<div id="md" hidden></div><div id="toast"></div>
+<div id="md" hidden></div><div id="hm" hidden></div><div id="toast"></div>
 <script>
 
 const CFG={url:'https://xjqfmfbshfdaxjrrffuh.supabase.co',key:'sb_publishable_WSygjuohJadasaSH-QdRrA__j1MzzO7'};
@@ -71,6 +71,8 @@ let jobs=[],lastUpd=null,by={},AP=new Map(),st=ld('fjt_v1',{applied:{},hidden:{}
 let V=ld('fjt_vault',{entries:[]});
 const saveAll=()=>{sv('fjt_v1',st);sv('fjt_vault',V);sv('fjt_pend',P)};
 const folders=()=>[...new Set([...V.entries.map(e=>e.folder),...jobs.flatMap(j=>(j.profile_names||'').split(', ').filter(Boolean))])].sort();
+function hmShow(){const names=Object.keys(st.hco||{}).sort(),cnt={};jobs.forEach(j=>cnt[j.company]=(cnt[j.company]||0)+1);
+  $('hm').hidden=false;$('hm').innerHTML=`<div class="mc"><h2>Hidden companies</h2>${names.length?names.map(c=>`<div class="ve"><div><b>${esc(c)}</b> <span class="m">· ${cnt[c]||0} jobs right now</span></div><button data-a="unhideco" data-c="${esc(c)}">Unhide</button></div>`).join(''):'<p class="m">No hidden companies.</p>'}<div class="btns" style="margin-top:14px"><button data-a="hmclose">Close</button></div></div>`}
 function setTheme(t){document.documentElement.dataset.theme=t;sv('fjt_theme',t);$('th').innerHTML=(t==='dark'?SUN:MOON)}
 function toast(msg,undoId){const t=$('toast');t.innerHTML=esc(msg)+(undoId?'<button data-a="tundo" data-id="'+undoId+'">Undo</button>':'');t.style.display='flex';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',5000)}
 async function load(){
@@ -114,6 +116,7 @@ function render(){
   $('cnt').textContent=f.length+' jobs';$('msg').textContent=f.length?'':'No jobs match these filters.';
   $('list').innerHTML=f.slice(0,shown).map(card).join('');$('more').hidden=f.length<=shown;
   $('vc').textContent=V.entries.filter(e=>e.day===ist()).length||'';
+  const nh=Object.keys(st.hco||{}).length;$('hb').hidden=!nh;$('hb').textContent=`Hidden companies (${nh})`;
   if(view==='vault')vault()}
 /* ---- "Did you apply?" pop-up ---- */
 function ask(){if(!P.length){$('md').hidden=true;return}
@@ -148,11 +151,14 @@ function exportCSV(){const r=xr();if(!r.length){toast('Nothing to export for tha
 /* ---- events ---- */
 const hc=c=>(st.hco||{})[c],job=k=>by[decodeURIComponent(k)],pend=j=>({url:j.application_url,company:j.company,title:j.title,location:j.location,salary:j.salary,source:j.source_id,folder:(j.profile_names||'').split(', ')[0]||'General',t:Date.now()});
 document.addEventListener('click',ev=>{
+  if(ev.target.id==='hm'){$('hm').hidden=true;return}
   const ap=ev.target.closest('a.apply');if(ap){const j=job(ap.dataset.k);if(j&&!AP.has(j.application_url)&&!P.some(p=>p.url===j.application_url)){P.push(pend(j));away=false;saveAll();setTimeout(render,600)}return}
   const t=ev.target.closest('[data-a],[data-v]');if(!t)return;const a=t.dataset.a,v=t.dataset.v,id=t.dataset.id;
   if(t.parentElement.classList.contains('tabs')){view=v;$('jv').hidden=$('fl').hidden=v!=='jobs';$('vv').hidden=v!=='vault';$('cnt').hidden=v!=='jobs';document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b===t));render();return}
   if(a==='mark'){const j=job(t.dataset.k);P.unshift({...pend(j),t:0});saveAll();render();ask()}
   else if(a==='undo'){const u=decodeURIComponent(t.dataset.k);V.entries=V.entries.filter(e=>e.url!==u);saveAll();render()}
+  else if(a==='unhideco'){delete st.hco[t.dataset.c];saveAll();render();hmShow()}
+  else if(a==='hmclose'){$('hm').hidden=true}
   else if(a==='hideco'){const c=t.dataset.c;st.hco=st.hco||{};st.hco[c]?delete st.hco[c]:st.hco[c]=1;saveAll();render()}
   else if(a==='hide'){const u=decodeURIComponent(t.dataset.k);st.hidden[u]?delete st.hidden[u]:st.hidden[u]=1;saveAll();render()}
   else if(a==='yes'){const e=save(P[0],P[0].folder||'General');next();toast('Marked applied · '+e.folder,e.id)}
@@ -168,8 +174,8 @@ document.addEventListener('change',e=>{const t=e.target;
   else if(t.dataset.a==='mv'){const x=V.entries.find(e=>e.id===t.dataset.id);if(x){x.folder=t.value;saveAll();render()}}});
 ['q','pf','fr','sl','wp','ind','src','so','nw','un','sa','sh'].forEach(id=>$(id).addEventListener('input',()=>{shown=100;render()}));
 $('more').onclick=()=>{shown+=100;render()};
-$('th').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('md').hidden)next()});   // Esc = Not applied
+$('hb').onclick=hmShow;$('th').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('hm').hidden){$('hm').hidden=true;return}if(!$('md').hidden)next()});   // Esc = Not applied
 addEventListener('blur',()=>{if(P.length)away=true});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(P.length)away=true}else setTimeout(back,200)});
 addEventListener('focus',()=>setTimeout(back,200));setInterval(back,700);

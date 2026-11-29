@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.dirname(__file__))
 import salary as sal  # noqa: E402
-from filters import (fingerprint, infer_experience, match_profiles, parse_location)  # noqa: E402
+from filters import (fingerprint, infer_experience, match_profiles, parse_location, reject_reason)  # noqa: E402
 from sources import COLLECTORS  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
@@ -35,6 +35,9 @@ MAX_GONE_FAILS, MAX_OTHER_FAILS = 3, 12                      # 404/410 vs any ot
 # SR_EMPLOYMENT=full_time (default) | full_time,internship | all. Jobs with no stated type are always kept.
 _sr = os.environ.get('SR_EMPLOYMENT', 'full_time').strip().lower()
 EMP_RULES = {} if _sr in ('', 'all') else {'smartrecruiters': {x.strip() for x in _sr.split(',')}}
+
+# Sources that get a per-run "where did the postings go" breakdown in the log (costs a little CPU, so opt-in)
+FUNNEL = {x.strip() for x in os.environ.get('FUNNEL_SOURCES', 'smartrecruiters').split(',') if x.strip()}
 
 ROW_KEYS = ('source_id', 'source_job_id', 'board_token', 'title', 'company', 'location', 'city', 'state', 'country',
             'location_confidence', 'workplace_type', 'employment_type', 'experience_level', 'application_url',
@@ -94,7 +97,7 @@ def changed(row: dict, ex: dict) -> bool:
 def process_board(board: dict, profiles: list[dict], existing: dict, deadline: float) -> dict:
     """Runs in a worker thread. Network + filtering only, NO database access."""
     res = dict(board=board, rows=[], close_ids=[], fetched=0, matched=0, inserted=0, updated=0, details=0,
-               rejected=[], error=None, status=None, skipped=False, dropped_emp=Counter())
+               rejected=[], error=None, status=None, skipped=False, dropped_emp=Counter(), funnel=Counter())
     if time.monotonic() > deadline:
         res['skipped'] = True
         return res
@@ -117,6 +120,10 @@ def process_board(board: dict, profiles: list[dict], existing: dict, deadline: f
             if ex and not job.get('posted_at'):
                 job['posted_at'] = ex.get('posted_at')
             ids = match_profiles(job, profiles)
+            if sid in FUNNEL:
+                res['funnel']['postings kept after employment filter'] += 1
+                if not ids:
+                    res['funnel']['died: ' + reject_reason(job, profiles)] += 1
             if ids:
                 cands.append((job, ids))
             elif match_profiles(job, profiles, ignore_location=True):    # would match, but location said no
@@ -211,7 +218,7 @@ def main() -> int:
 
     deadline = t0 + BUDGET_S
     tot = Counter()
-    errors, rejected, emp_drop = Counter(), set(), Counter()
+    errors, rejected, emp_drop, funnel = Counter(), set(), Counter(), Counter()
     ok_rows, fail_rows, off_rows, job_buf, close_buf = [], [], [], [], []
 
     def flush(force=False):
@@ -262,6 +269,7 @@ def main() -> int:
             tot['closed'] += len(r['close_ids'])
             tot['rejected'] += len(r['rejected'])
             emp_drop.update(r['dropped_emp'])
+            funnel.update(r['funnel'])
             rejected.update(r['rejected'])
             job_buf.extend(r['rows'])
             close_buf.extend(r['close_ids'])
@@ -275,6 +283,9 @@ def main() -> int:
         write_failed = True
         log.error('final database write failed: %s', e)
 
+    if funnel:
+        log.info('FUNNEL %s (title = no title match or excluded word; location = not US/unclear; age = older than the limit): %s',
+                 sorted(FUNNEL), dict(funnel))
     if emp_drop:
         log.info('employment filter (SmartRecruiters) dropped: %s', dict(emp_drop))
     try:

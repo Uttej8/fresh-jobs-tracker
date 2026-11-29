@@ -165,7 +165,7 @@ def is_older_than(posted_at, days: int) -> bool:
     return dt < datetime.now(timezone.utc) - timedelta(days=days)
 
 
-def match_profiles(job: dict, profiles: list[dict], ignore_location: bool = False) -> list[int]:
+def match_profiles(job: dict, profiles: list[dict], ignore_location: bool = False, ignore_age: bool = False) -> list[int]:
     """Return ids of every active profile this job satisfies."""
     ids = []
     for p in profiles:
@@ -173,7 +173,7 @@ def match_profiles(job: dict, profiles: list[dict], ignore_location: bool = Fals
             continue
         if any(contains_phrase(job['title'], k) for k in p['exclude_keywords']):
             continue
-        if p.get('max_age_days') and is_older_than(job.get('posted_at'), p['max_age_days']):
+        if not ignore_age and p.get('max_age_days') and is_older_than(job.get('posted_at'), p['max_age_days']):
             continue
         if p['include_keywords']:
             blob = f"{job['title']} {job.get('description') or ''}"
@@ -195,3 +195,11 @@ def match_profiles(job: dict, profiles: list[dict], ignore_location: bool = Fals
             continue
         ids.append(p['id'])
     return ids
+
+
+def reject_reason(job: dict, profiles: list[dict]) -> str:
+    """Why a job matched no profile (diagnostics only): 'title' (title/excluded word/other profile rule),
+    'location', or 'age'."""
+    if not match_profiles(job, profiles, ignore_location=True, ignore_age=True):
+        return 'title'
+    return 'age' if match_profiles(job, profiles, ignore_age=True) else 'location'

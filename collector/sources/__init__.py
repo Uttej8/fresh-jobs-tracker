@@ -1,6 +1,7 @@
 from .ashby import AshbyCollector
 from .greenhouse import GreenhouseCollector
 from .lever import LeverCollector
+from .smartrecruiters import SmartRecruitersCollector
 from .workable import WorkableCollector
 
 # To add a source: write a class with fetch(board_token, company_name) returning raw job dicts,
@@ -10,4 +11,5 @@ COLLECTORS = {
     'lever': LeverCollector(),
     'ashby': AshbyCollector(),
     'workable': WorkableCollector(),
+    'smartrecruiters': SmartRecruitersCollector(),
 }

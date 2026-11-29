@@ -27,9 +27,14 @@ now = lambda: datetime.now(timezone.utc).isoformat()  # noqa: E731
 WORKERS = int(os.environ.get('WORKERS', '16'))
 BUDGET_S = float(os.environ.get('RUN_BUDGET_MINUTES', '100')) * 60
 DETAIL_CAP = int(os.environ.get('DETAIL_CAP', '40'))        # max per-job detail calls per board per run
-LIMITS = {'greenhouse': 8, 'lever': 4, 'ashby': 6, 'workable': 2}
+LIMITS = {'greenhouse': 8, 'lever': 4, 'ashby': 6, 'workable': 2, 'smartrecruiters': 4}
 SEMS = {k: threading.Semaphore(v) for k, v in LIMITS.items()}
 MAX_GONE_FAILS, MAX_OTHER_FAILS = 3, 12                      # 404/410 vs any other error, consecutive runs
+
+# Employment-type rule per source. ONLY SmartRecruiters is filtered; every other source is left exactly as it was.
+# SR_EMPLOYMENT=full_time (default) | full_time,internship | all. Jobs with no stated type are always kept.
+_sr = os.environ.get('SR_EMPLOYMENT', 'full_time').strip().lower()
+EMP_RULES = {} if _sr in ('', 'all') else {'smartrecruiters': {x.strip() for x in _sr.split(',')}}
 
 ROW_KEYS = ('source_id', 'source_job_id', 'board_token', 'title', 'company', 'location', 'city', 'state', 'country',
             'location_confidence', 'workplace_type', 'employment_type', 'experience_level', 'application_url',
@@ -89,7 +94,7 @@ def changed(row: dict, ex: dict) -> bool:
 def process_board(board: dict, profiles: list[dict], existing: dict, deadline: float) -> dict:
     """Runs in a worker thread. Network + filtering only, NO database access."""
     res = dict(board=board, rows=[], close_ids=[], fetched=0, matched=0, inserted=0, updated=0, details=0,
-               rejected=[], error=None, status=None, skipped=False)
+               rejected=[], error=None, status=None, skipped=False, dropped_emp=Counter())
     if time.monotonic() > deadline:
         res['skipped'] = True
         return res
@@ -104,6 +109,10 @@ def process_board(board: dict, profiles: list[dict], existing: dict, deadline: f
         cands = []
         for raw in raws:
             job = enrich(raw, token, sid)
+            allow = EMP_RULES.get(sid)
+            if allow and job['employment_type'] not in allow and job['employment_type'] != 'unspecified':
+                res['dropped_emp'][job['employment_type']] += 1
+                continue
             ex = existing.get(job['source_job_id'])
             if ex and not job.get('posted_at'):
                 job['posted_at'] = ex.get('posted_at')
@@ -184,6 +193,9 @@ def main() -> int:
     boards = [b for b in fetch_all(db, 'company_boards', enabled=True)
               if b['source_id'] in enabled and b['source_id'] in COLLECTORS]
     boards.sort(key=lambda b: b.get('last_checked_at') or '')        # least recently checked first
+    now_utc = datetime.now(timezone.utc)      # per-board slow lane: recheck_minutes (e.g. 1440 = once a day)
+    boards = [b for b in boards if not (b.get('recheck_minutes') or 0) > 0 or not b.get('last_checked_at')
+              or datetime.fromisoformat(b['last_checked_at']) < now_utc - timedelta(minutes=b['recheck_minutes'])]
     gate = float(os.environ.get('MIN_RECHECK_MINUTES', '0'))
     if gate > 0:    # backup triggers: only do real work if the main run was missed
         cut = datetime.now(timezone.utc) - timedelta(minutes=gate)
@@ -199,7 +211,7 @@ def main() -> int:
 
     deadline = t0 + BUDGET_S
     tot = Counter()
-    errors, rejected = Counter(), set()
+    errors, rejected, emp_drop = Counter(), set(), Counter()
     ok_rows, fail_rows, off_rows, job_buf, close_buf = [], [], [], [], []
 
     def flush(force=False):
@@ -249,6 +261,7 @@ def main() -> int:
                 tot[k] += r[k]
             tot['closed'] += len(r['close_ids'])
             tot['rejected'] += len(r['rejected'])
+            emp_drop.update(r['dropped_emp'])
             rejected.update(r['rejected'])
             job_buf.extend(r['rows'])
             close_buf.extend(r['close_ids'])
@@ -262,6 +275,14 @@ def main() -> int:
         write_failed = True
         log.error('final database write failed: %s', e)
 
+    if emp_drop:
+        log.info('employment filter (SmartRecruiters) dropped: %s', dict(emp_drop))
+    try:
+        from sources.smartrecruiters import TYPE_COUNTS
+        if TYPE_COUNTS:
+            log.info('SmartRecruiters employment types seen (id|label): %s', TYPE_COUNTS.most_common(12))
+    except Exception:
+        pass
     dur = round(time.monotonic() - t0, 1)
     summary = '; '.join(f'{k} x{v}' for k, v in errors.most_common(5)) or None
     db.table('collection_runs').insert({

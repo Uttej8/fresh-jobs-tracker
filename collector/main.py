@@ -27,17 +27,20 @@ now = lambda: datetime.now(timezone.utc).isoformat()  # noqa: E731
 WORKERS = int(os.environ.get('WORKERS', '16'))
 BUDGET_S = float(os.environ.get('RUN_BUDGET_MINUTES', '100')) * 60
 DETAIL_CAP = int(os.environ.get('DETAIL_CAP', '40'))        # max per-job detail calls per board per run
-LIMITS = {'greenhouse': 8, 'lever': 4, 'ashby': 6, 'workable': 2, 'smartrecruiters': 4}
+LIMITS = {'greenhouse': 8, 'lever': 4, 'ashby': 6, 'workable': 2, 'smartrecruiters': 4, 'workday': 6}
 SEMS = {k: threading.Semaphore(v) for k, v in LIMITS.items()}
 MAX_GONE_FAILS, MAX_OTHER_FAILS = 3, 12                      # 404/410 vs any other error, consecutive runs
 
 # Employment-type rule per source. ONLY SmartRecruiters is filtered; every other source is left exactly as it was.
 # SR_EMPLOYMENT=full_time (default) | full_time,internship | all. Jobs with no stated type are always kept.
-_sr = os.environ.get('SR_EMPLOYMENT', 'full_time').strip().lower()
-EMP_RULES = {} if _sr in ('', 'all') else {'smartrecruiters': {x.strip() for x in _sr.split(',')}}
+EMP_RULES = {}
+for _sid, _env, _dflt in (('smartrecruiters', 'SR_EMPLOYMENT', 'full_time'), ('workday', 'WD_EMPLOYMENT', 'all')):
+    _v = os.environ.get(_env, _dflt).strip().lower()
+    if _v not in ('', 'all'):
+        EMP_RULES[_sid] = {x.strip() for x in _v.split(',')}
 
 # Sources that get a per-run "where did the postings go" breakdown in the log (costs a little CPU, so opt-in)
-FUNNEL = {x.strip() for x in os.environ.get('FUNNEL_SOURCES', 'smartrecruiters').split(',') if x.strip()}
+FUNNEL = {x.strip() for x in os.environ.get('FUNNEL_SOURCES', 'smartrecruiters,workday').split(',') if x.strip()}
 
 ROW_KEYS = ('source_id', 'source_job_id', 'board_token', 'title', 'company', 'location', 'city', 'state', 'country',
             'location_confidence', 'workplace_type', 'employment_type', 'experience_level', 'application_url',
@@ -69,6 +72,25 @@ def enrich(raw: dict, board_token: str, source_id: str) -> dict:
             'source_id': source_id, 'board_token': board_token,
             'experience_level': infer_experience(raw['title']),
             'fingerprint': fingerprint(raw['company'], raw['title'], raw['location'])}
+
+
+def refine_location(job: dict, d: dict):
+    """Detail pages can give the real location / type (Workday list says '3 Locations'). Only acts if the detail has them."""
+    if d.get('employment_type') and d['employment_type'] != 'unspecified':
+        job['employment_type'] = d['employment_type']
+    if not d.get('location'):
+        return
+    job['location'] = d['location']
+    loc = parse_location(job['location'], job['title'])
+    loc['location_confidence'] = loc.pop('confidence')
+    if d.get('workplace_hint'):
+        loc['workplace_type'] = d['workplace_hint']
+    hint = d.get('country_hint') or ''
+    if hint == 'US':
+        loc.update(country='US', foreign=False, location_confidence='explicit')
+    elif hint:
+        loc.update(country=None, foreign=True)
+    job.update(loc)
 
 
 def build_row(job: dict, ids: list[int], ex: dict | None) -> dict:
@@ -117,9 +139,13 @@ def process_board(board: dict, profiles: list[dict], existing: dict, deadline: f
                 res['dropped_emp'][job['employment_type']] += 1
                 continue
             ex = existing.get(job['source_job_id'])
-            if ex and not job.get('posted_at'):
-                job['posted_at'] = ex.get('posted_at')
+            if ex and (not job.get('posted_at') or (job.get('posted_approx') and ex.get('posted_at'))):
+                job['posted_at'] = ex.get('posted_at')       # keep a known date; never replace it with a fresh estimate
             ids = match_profiles(job, profiles)
+            if (not ids and getattr(col, 'detail_gives_location', False) and job['country'] is None and not job['foreign']
+                    and (ex is None or not ex.get('salary_checked'))):
+                ids = match_profiles(job, profiles, ignore_location=True)    # e.g. Workday '3 Locations': ask the detail page
+                job['_loc_pending'] = bool(ids)
             if sid in FUNNEL:
                 res['funnel']['postings kept after employment filter'] += 1
                 if not ids:
@@ -137,17 +163,26 @@ def process_board(board: dict, profiles: list[dict], existing: dict, deadline: f
                     with sem:
                         d = col.detail(token, job['source_job_id'])
                     used += 1
-                    if d.get('posted_at') and not job.get('posted_at'):
+                    if d.get('posted_at') and (not job.get('posted_at') or job.get('posted_approx')):
                         job['posted_at'] = d['posted_at']
+                        job['posted_approx'] = False
+                    refine_location(job, d)
+                    job['_loc_pending'] = False
                     job['salary'] = d.get('salary') or sal.extract(d.get('text'))
                     job['salary_checked'] = True
-                    ids = match_profiles(job, profiles)       # real posting date may now fail the age limit
+                    ids = match_profiles(job, profiles)       # real posting date / location may now fail the filters
+                    allow = EMP_RULES.get(sid)
+                    if ids and allow and job['employment_type'] not in allow and job['employment_type'] != 'unspecified':
+                        res['dropped_emp'][job['employment_type']] += 1
+                        ids = []
                 except Exception as e:                        # detail failure never loses the job
                     log.debug('detail failed %s/%s: %s', token, job['source_job_id'], e)
             final.append((job, ids))
         res['details'] = used
         seen = set()
         for job, ids in final:
+            if job.get('_loc_pending'):               # detail never happened (per-board cap): apply the full location rule now
+                ids = match_profiles(job, profiles)
             if not ids:
                 continue
             jid = job['source_job_id']
@@ -296,6 +331,12 @@ def main() -> int:
                  sorted(FUNNEL), dict(funnel))
     if emp_drop:
         log.info('employment filter (SmartRecruiters) dropped: %s', dict(emp_drop))
+    try:
+        from sources.workday import WD_STATS
+        if WD_STATS:
+            log.info('WORKDAY stats (pages read, boards, stopped_early, order_violations = list NOT newest-first): %s', dict(WD_STATS))
+    except Exception:
+        pass
     try:
         from sources.smartrecruiters import TYPE_COUNTS
         if TYPE_COUNTS:

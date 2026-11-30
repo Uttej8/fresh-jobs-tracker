@@ -113,3 +113,81 @@ def test_housekeeping_is_opt_in():
         main.main()
         assert len([j for j in t_['jobs'] if j['status'] == 'closed']) == expect_left, flag
     os.environ.pop('HOUSEKEEPING', None)
+
+
+def test_429_never_disables():
+    class Throttled:
+        def fetch(self, token, name): raise http_err(429)
+    boards = [{'id': 1, 'source_id': 'fake', 'board_token': 'busy', 'company_name': 'Busy', 'enabled': True,
+               'consecutive_failures': 11}]
+    t_ = {'sources': [{'id': 'fake', 'enabled': True}], 'company_boards': boards, 'jobs': [], 'collection_runs': [],
+          'profiles': [{'id': 1, 'active': True, 'exclude_keywords': [], 'include_keywords': [], 'states': [],
+                        'workplace_types': [], 'experience_levels': [], 'employment_types': [],
+                        'include_unclear_location': False, 'max_age_days': 21}],
+          'profile_titles': [{'profile_id': 1, 'title': 'Software Engineer', 'enabled': True}]}
+    db = DB(t_)
+    sys.modules['supabase'] = types.SimpleNamespace(create_client=lambda u, k: db)
+    os.environ.update(SUPABASE_URL='x', SUPABASE_SERVICE_KEY='y')
+    main.COLLECTORS['fake'] = Throttled()
+    main.main()
+    b = t_['company_boards'][0]
+    assert b['enabled'] is True and b['consecutive_failures'] == 11 and '429' in (b.get('last_error') or '') or 'boom' in (b.get('last_error') or '')
+
+
+def test_recheck_gate_skips_recent_boards():
+    from datetime import datetime, timedelta, timezone
+    iso = lambda m: (datetime.now(timezone.utc) - timedelta(minutes=m)).isoformat()
+    def run(boards, gate):
+        t_ = {'sources': [{'id': 'fake', 'enabled': True}], 'company_boards': boards, 'jobs': [], 'collection_runs': [],
+              'profiles': [{'id': 1, 'active': True, 'exclude_keywords': [], 'include_keywords': [], 'states': [],
+                            'workplace_types': [], 'experience_levels': [], 'employment_types': [],
+                            'include_unclear_location': False, 'max_age_days': 21}],
+              'profile_titles': [{'profile_id': 1, 'title': 'Software Engineer', 'enabled': True}]}
+        db = DB(t_)
+        sys.modules['supabase'] = types.SimpleNamespace(create_client=lambda u, k: db)
+        os.environ.update(SUPABASE_URL='x', SUPABASE_SERVICE_KEY='y', MIN_RECHECK_MINUTES=str(gate))
+        main.COLLECTORS['fake'] = FakeVendor()
+        main.main()
+        return t_
+    b = lambda i, tok, m: {'id': i, 'source_id': 'fake', 'board_token': tok, 'company_name': tok, 'enabled': True, 'last_checked_at': iso(m)}
+    t_ = run([b(1, 'recent', 5), b(2, 'stale', 120)], 45)
+    assert [j['board_token'] for j in t_['jobs']] == ['stale']                     # 5-minute-old board skipped
+    t_ = run([b(1, 'recent', 5), b(2, 'also', 10)], 45)
+    assert t_['jobs'] == [] and t_['collection_runs'] == []                         # nothing due: no work, no log row
+    t_ = run([b(1, 'recent', 5)], 0)
+    assert len(t_['jobs']) == 1                                                     # manual / main runs fetch everything
+    os.environ.pop('MIN_RECHECK_MINUTES', None)
+
+
+def test_slow_lane_recheck_minutes():
+    from datetime import datetime, timedelta, timezone
+    iso = lambda m: (datetime.now(timezone.utc) - timedelta(minutes=m)).isoformat()
+    b = lambda i, tok, m, rc: {'id': i, 'source_id': 'fake', 'board_token': tok, 'company_name': tok, 'enabled': True,
+                                'last_checked_at': iso(m), 'recheck_minutes': rc}
+    t_ = {'sources': [{'id': 'fake', 'enabled': True}], 'jobs': [], 'collection_runs': [],
+          'company_boards': [b(1, 'daily_recent', 120, 1440), b(2, 'daily_due', 1500, 1440), b(3, 'normal', 5, None), b(4, 'zero', 5, 0)],
+          'profiles': [{'id': 1, 'active': True, 'exclude_keywords': [], 'include_keywords': [], 'states': [], 'workplace_types': [],
+                        'experience_levels': [], 'employment_types': [], 'include_unclear_location': False, 'max_age_days': 21}],
+          'profile_titles': [{'profile_id': 1, 'title': 'Software Engineer', 'enabled': True}]}
+    db = DB(t_)
+    sys.modules['supabase'] = types.SimpleNamespace(create_client=lambda u, k: db)
+    os.environ.update(SUPABASE_URL='x', SUPABASE_SERVICE_KEY='y'); os.environ.pop('MIN_RECHECK_MINUTES', None)
+    main.COLLECTORS['fake'] = FakeVendor(); main.main()
+    assert sorted(j['board_token'] for j in t_['jobs']) == ['daily_due', 'normal', 'zero']      # the slow-lane board checked 2h ago is skipped
+
+
+def test_run_summary_has_per_vendor_numbers():
+    boards = [{'id': 1, 'source_id': 'fake', 'board_token': 'good', 'company_name': 'Good', 'enabled': True},
+              {'id': 2, 'source_id': 'fake', 'board_token': 'dead', 'company_name': 'Dead', 'enabled': True},
+              {'id': 3, 'source_id': 'other', 'board_token': 'good2', 'company_name': 'Good2', 'enabled': True}]
+    t_ = {'sources': [{'id': 'fake', 'enabled': True}, {'id': 'other', 'enabled': True}], 'company_boards': boards, 'jobs': [], 'collection_runs': [],
+          'profiles': [{'id': 1, 'active': True, 'exclude_keywords': [], 'include_keywords': [], 'states': [], 'workplace_types': [],
+                        'experience_levels': [], 'employment_types': [], 'include_unclear_location': False, 'max_age_days': 21}],
+          'profile_titles': [{'profile_id': 1, 'title': 'Software Engineer', 'enabled': True}]}
+    db = DB(t_)
+    sys.modules['supabase'] = types.SimpleNamespace(create_client=lambda u, k: db)
+    os.environ.update(SUPABASE_URL='x', SUPABASE_SERVICE_KEY='y'); os.environ.pop('MIN_RECHECK_MINUTES', None)
+    main.COLLECTORS['fake'] = FakeVendor(); main.COLLECTORS['other'] = FakeVendor(); main.main()
+    bs = t_['collection_runs'][-1]['by_source']
+    assert bs['fake']['boards_ok'] == 1 and bs['fake']['boards_failed'] == 1 and bs['fake']['inserted'] == 1 and bs['fake']['matched'] == 1
+    assert bs['other']['boards_ok'] == 1 and bs['other']['inserted'] == 1 and 'boards_failed' not in bs['other']

@@ -2,6 +2,7 @@
 import html
 import re
 import threading
+import time
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -31,6 +32,18 @@ def get_session():
 
 def get_json(session, url):
     r = (session or get_session()).get(url, timeout=(10, 25))
+    r.raise_for_status()
+    return r.json()
+
+
+def post_json(url, payload):
+    """POST with a few manual retries (urllib3 does not retry POST by itself). 429/5xx are retried with backoff."""
+    for attempt in range(3):
+        r = get_session().post(url, json=payload, timeout=(10, 25), headers={'Accept': 'application/json'})
+        if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+            time.sleep(2 ** attempt * 2)
+            continue
+        break
     r.raise_for_status()
     return r.json()
 

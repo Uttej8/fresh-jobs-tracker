@@ -6,10 +6,13 @@ after stopping it reads 2 more pages and counts any fresher posting it finds (or
 Detail (one GET per NEW job that already matches your titles) supplies real location, start date, type and description."""
 import os
 import re
+import threading
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
+
+import requests
 
 from .base import clean_html, get_json, norm_employment, post_json, country_hint
 
@@ -18,6 +21,35 @@ MAX_OFFSET = 2000                                           # Workday returns at
 STOP_DAYS = int(os.environ.get('WD_STOP_DAYS', '30'))
 VERIFY_PAGES = int(os.environ.get('WD_VERIFY_ORDER_PAGES', '2'))
 WD_STATS = Counter()
+MIN_INTERVAL = float(os.environ.get('WD_MIN_INTERVAL', '0.7'))   # seconds between ANY two Workday requests (all boards together)
+COOLDOWN = float(os.environ.get('WD_COOLDOWN', '20'))            # extra pause for everyone after a 429
+_lock, _next = threading.Lock(), [0.0]
+
+
+def _throttle():
+    """One shared schedule for every Workday request, however many boards run in parallel."""
+    with _lock:
+        now = time.monotonic()
+        slot = max(now, _next[0])
+        _next[0] = slot + MIN_INTERVAL
+    if slot > now:
+        time.sleep(slot - now)
+
+
+def _on_429(e):
+    if isinstance(e, requests.HTTPError) and getattr(e.response, 'status_code', None) == 429:
+        WD_STATS['throttled_429'] += 1
+        with _lock:
+            _next[0] = max(_next[0], time.monotonic() + COOLDOWN)
+
+
+def _post(url, payload):
+    _throttle()
+    try:
+        return post_json(url, payload)
+    except Exception as e:
+        _on_429(e)
+        raise
 LOCALE = re.compile(r'^[a-z]{2}-[A-Z]{2}$')
 
 
@@ -59,8 +91,7 @@ class WorkdayCollector:
         jobs, offset, page, verify_left, stopped = [], 0, 0, 0, False
         WD_STATS['boards'] += 1
         while True:
-            data = post_json(api + '/jobs', {'appliedFacets': {}, 'limit': PAGE, 'offset': offset, 'searchText': ''})
-            time.sleep(0.25)
+            data = _post(api + '/jobs', {'appliedFacets': {}, 'limit': PAGE, 'offset': offset, 'searchText': ''})
             WD_STATS['pages'] += 1
             posts = data.get('jobPostings') if isinstance(data, dict) else None
             if not isinstance(posts, list):
@@ -117,8 +148,12 @@ class WorkdayCollector:
 
     def detail(self, board_token: str, job_id: str) -> dict:
         api, _ = board_urls(board_token)
-        j = get_json(None, api + job_id)
-        time.sleep(0.25)
+        _throttle()
+        try:
+            j = get_json(None, api + job_id)
+        except Exception as e:
+            _on_429(e)
+            raise
         return self.parse_detail(j)
 
     @staticmethod

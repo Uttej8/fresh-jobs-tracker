@@ -41,7 +41,8 @@ def post_json(url, payload):
     for attempt in range(3):
         r = get_session().post(url, json=payload, timeout=(10, 25), headers={'Accept': 'application/json'})
         if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-            time.sleep(2 ** attempt * 2)
+            ra = r.headers.get('Retry-After', '')
+            time.sleep(min(max(int(ra) if ra.isdigit() else 0, 5 * 3 ** attempt), 60))     # honour Retry-After; else 5s, 15s
             continue
         break
     r.raise_for_status()

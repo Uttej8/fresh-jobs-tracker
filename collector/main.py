@@ -27,7 +27,7 @@ now = lambda: datetime.now(timezone.utc).isoformat()  # noqa: E731
 WORKERS = int(os.environ.get('WORKERS', '16'))
 BUDGET_S = float(os.environ.get('RUN_BUDGET_MINUTES', '100')) * 60
 DETAIL_CAP = int(os.environ.get('DETAIL_CAP', '40'))        # max per-job detail calls per board per run
-LIMITS = {'greenhouse': 8, 'lever': 4, 'ashby': 6, 'workable': 2, 'smartrecruiters': 4, 'workday': 6}
+LIMITS = {'greenhouse': 8, 'lever': 4, 'ashby': 6, 'workable': 2, 'smartrecruiters': 4, 'workday': int(os.environ.get('WD_CONCURRENCY', '2'))}
 SEMS = {k: threading.Semaphore(v) for k, v in LIMITS.items()}
 MAX_GONE_FAILS, MAX_OTHER_FAILS = 3, 12                      # 404/410 vs any other error, consecutive runs
 
@@ -255,7 +255,7 @@ def main() -> int:
     tot = Counter()
     errors, rejected, emp_drop, funnel = Counter(), set(), Counter(), Counter()
     per = {}     # per-vendor totals for this run, saved in collection_runs.by_source
-    ok_rows, fail_rows, off_rows, job_buf, close_buf = [], [], [], [], []
+    ok_rows, fail_rows, off_rows, thr_rows, job_buf, close_buf = [], [], [], [], [], []
 
     def flush(force=False):
         if len(job_buf) >= 500 or (force and job_buf):
@@ -268,7 +268,7 @@ def main() -> int:
                 db.table('jobs').update({'status': 'closed', 'closed_at': now()}).in_('id', c).execute()
             close_buf.clear()
         if force:
-            for rows in (ok_rows, fail_rows, off_rows):
+            for rows in (ok_rows, fail_rows, off_rows, thr_rows):
                 for c in chunks(rows, 500):
                     db.table('company_boards').upsert(c, on_conflict='source_id,board_token').execute()
                 rows.clear()
@@ -294,7 +294,9 @@ def main() -> int:
                 fails = (b.get('consecutive_failures') or 0) + (0 if r['status'] == 429 else 1)
                 limit = MAX_GONE_FAILS if r['status'] in (404, 410) else MAX_OTHER_FAILS
                 row = {**base, 'last_error': r['error'], 'consecutive_failures': fails}
-                if fails >= limit:
+                if r['status'] == 429:        # throttled: keep last_checked_at as it was, so the board is retried on the next run
+                    thr_rows.append({k: v for k, v in row.items() if k != 'last_checked_at'})
+                elif fails >= limit:
                     off_rows.append({**row, 'enabled': False, 'disabled_reason': f"auto-disabled: {r['error']}"})
                     tot['disabled'] += 1
                 else:

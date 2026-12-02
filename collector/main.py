@@ -29,7 +29,9 @@ BUDGET_S = float(os.environ.get('RUN_BUDGET_MINUTES', '100')) * 60
 DETAIL_CAP = int(os.environ.get('DETAIL_CAP', '40'))        # max per-job detail calls per board per run
 LIMITS = {'greenhouse': 8, 'lever': 4, 'ashby': 6, 'workable': 2, 'smartrecruiters': 4, 'workday': int(os.environ.get('WD_CONCURRENCY', '2'))}
 SEMS = {k: threading.Semaphore(v) for k, v in LIMITS.items()}
-MAX_GONE_FAILS, MAX_OTHER_FAILS = 3, 12                      # 404/410 vs any other error, consecutive runs
+MAX_GONE_FAILS, MAX_OTHER_FAILS = 3, 12
+MAX_THROTTLE_STREAK = 10          # 429 this many runs in a row (spread over days by the backoff): treat as blocked
+WD_BUDGET_S = float(os.environ.get('WD_RUN_BUDGET_MINUTES', '12')) * 60                      # 404/410 vs any other error, consecutive runs
 
 # Employment-type rule per source. ONLY SmartRecruiters is filtered; every other source is left exactly as it was.
 # SR_EMPLOYMENT=full_time (default) | full_time,internship | all. Jobs with no stated type are always kept.
@@ -235,9 +237,16 @@ def main() -> int:
     boards = [b for b in fetch_all(db, 'company_boards', enabled=True)
               if b['source_id'] in enabled and b['source_id'] in COLLECTORS]
     boards.sort(key=lambda b: b.get('last_checked_at') or '')        # least recently checked first
-    now_utc = datetime.now(timezone.utc)      # per-board slow lane: recheck_minutes (e.g. 1440 = once a day)
-    boards = [b for b in boards if not (b.get('recheck_minutes') or 0) > 0 or not b.get('last_checked_at')
-              or datetime.fromisoformat(b['last_checked_at']) < now_utc - timedelta(minutes=b['recheck_minutes'])]
+    now_utc = datetime.now(timezone.utc)
+
+    def due(b):       # slow lane (recheck_minutes) and 429 backoff (30, 60, 120 ... minutes, at most a day) decide when a board is next due
+        lc = b.get('last_checked_at')
+        if not lc:
+            return True
+        s = b.get('throttle_streak') or 0
+        wait = max(b.get('recheck_minutes') or 0, min(30 * 2 ** (s - 1), 1440) if s else 0)
+        return wait <= 0 or datetime.fromisoformat(lc) < now_utc - timedelta(minutes=wait)
+    boards = [b for b in boards if due(b)]
     gate = float(os.environ.get('MIN_RECHECK_MINUTES', '0'))
     if gate > 0:    # backup triggers: only do real work if the main run was missed
         cut = datetime.now(timezone.utc) - timedelta(minutes=gate)
@@ -273,9 +282,11 @@ def main() -> int:
                     db.table('company_boards').upsert(c, on_conflict='source_id,board_token').execute()
                 rows.clear()
 
-    with ThreadPoolExecutor(WORKERS) as pool:
-        futs = [pool.submit(process_board, b, profiles, existing.get((b['source_id'], b['board_token']), {}), deadline)
-                for b in boards]
+    wd_deadline = min(deadline, t0 + WD_BUDGET_S)
+    with ThreadPoolExecutor(WORKERS) as pool, ThreadPoolExecutor(max(1, LIMITS['workday'])) as wd_pool:   # Workday has its own pool so it never starves the others
+        futs = [(wd_pool if b['source_id'] == 'workday' else pool).submit(
+                    process_board, b, profiles, existing.get((b['source_id'], b['board_token']), {}),
+                    wd_deadline if b['source_id'] == 'workday' else deadline) for b in boards]
         for f in as_completed(futs):
             r = f.result()
             b = r['board']
@@ -294,10 +305,12 @@ def main() -> int:
                 fails = (b.get('consecutive_failures') or 0) + (0 if r['status'] == 429 else 1)
                 limit = MAX_GONE_FAILS if r['status'] in (404, 410) else MAX_OTHER_FAILS
                 row = {**base, 'last_error': r['error'], 'consecutive_failures': fails}
-                if r['status'] == 429:        # throttled: keep last_checked_at as it was, so the board is retried on the next run
-                    thr_rows.append({k: v for k, v in row.items() if k != 'last_checked_at'})
-                elif fails >= limit:
-                    off_rows.append({**row, 'enabled': False, 'disabled_reason': f"auto-disabled: {r['error']}"})
+                streak = (b.get('throttle_streak') or 0) + (1 if r['status'] == 429 else 0)
+                if r['status'] == 429 and streak < MAX_THROTTLE_STREAK:
+                    thr_rows.append({**row, 'throttle_streak': streak})      # retried later with a growing wait
+                elif r['status'] == 429 or fails >= limit:
+                    why = f'blocked (429) {streak} times in a row' if r['status'] == 429 else r['error']
+                    off_rows.append({**row, 'enabled': False, 'disabled_reason': f'auto-disabled: {why}', 'throttle_streak': streak})
                     tot['disabled'] += 1
                 else:
                     fail_rows.append(row)
@@ -318,7 +331,7 @@ def main() -> int:
             rejected.update(r['rejected'])
             job_buf.extend(r['rows'])
             close_buf.extend(r['close_ids'])
-            ok_rows.append({**base, 'last_success_at': now(), 'last_error': None, 'consecutive_failures': 0,
+            ok_rows.append({**base, 'last_success_at': now(), 'last_error': None, 'consecutive_failures': 0, 'throttle_streak': 0,
                             'last_fetched_count': r['fetched'], 'last_matched_count': r['matched']})
             flush()
     write_failed = False

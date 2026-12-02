@@ -36,11 +36,11 @@ def get_json(session, url):
     return r.json()
 
 
-def post_json(url, payload):
+def post_json(url, payload, attempts=3):
     """POST with a few manual retries (urllib3 does not retry POST by itself). 429/5xx are retried with backoff."""
-    for attempt in range(3):
+    for attempt in range(attempts):
         r = get_session().post(url, json=payload, timeout=(10, 25), headers={'Accept': 'application/json'})
-        if r.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+        if r.status_code in (429, 500, 502, 503, 504) and attempt < attempts - 1:
             ra = r.headers.get('Retry-After', '')
             time.sleep(min(max(int(ra) if ra.isdigit() else 0, 5 * 3 ** attempt), 60))     # honour Retry-After; else 5s, 15s
             continue

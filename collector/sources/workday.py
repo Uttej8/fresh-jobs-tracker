@@ -8,6 +8,7 @@ import os
 import re
 import threading
 import time
+import types
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
@@ -22,8 +23,17 @@ STOP_DAYS = int(os.environ.get('WD_STOP_DAYS', '30'))
 VERIFY_PAGES = int(os.environ.get('WD_VERIFY_ORDER_PAGES', '2'))
 WD_STATS = Counter()
 MIN_INTERVAL = float(os.environ.get('WD_MIN_INTERVAL', '0.7'))   # seconds between ANY two Workday requests (all boards together)
-COOLDOWN = float(os.environ.get('WD_COOLDOWN', '20'))            # extra pause for everyone after a 429
+COOLDOWN = float(os.environ.get('WD_COOLDOWN', '0'))             # optional extra pause for everyone after a 429 (off by default)
+ABORT_STREAK = int(os.environ.get('WD_ABORT_STREAK', '25'))      # this many 429s in a row with no success: stop Workday for this run
 _lock, _next = threading.Lock(), [0.0]
+_state = {'streak': 0, 'aborted': False}
+
+
+class Paused(requests.HTTPError):
+    """Raised instead of calling Workday once the circuit breaker has tripped. Counts as a 429 for the board."""
+    def __init__(self, msg):
+        super().__init__(msg)
+        self.response = types.SimpleNamespace(status_code=429)
 
 
 def _throttle():
@@ -36,17 +46,36 @@ def _throttle():
         time.sleep(slot - now)
 
 
+def _guard():
+    if _state['aborted']:
+        WD_STATS['skipped_after_abort'] += 1
+        raise Paused('Workday paused for the rest of this run after repeated 429s')
+
+
+def _ok():
+    _state['streak'] = 0
+
+
 def _on_429(e):
+    if isinstance(e, Paused):
+        return
     if isinstance(e, requests.HTTPError) and getattr(e.response, 'status_code', None) == 429:
         WD_STATS['throttled_429'] += 1
         with _lock:
-            _next[0] = max(_next[0], time.monotonic() + COOLDOWN)
+            _state['streak'] += 1
+            if _state['streak'] >= ABORT_STREAK:
+                _state['aborted'] = True
+            if COOLDOWN > 0:
+                _next[0] = max(_next[0], time.monotonic() + COOLDOWN)
 
 
 def _post(url, payload):
+    _guard()
     _throttle()
     try:
-        return post_json(url, payload)
+        data = post_json(url, payload, attempts=2)        # one retry only: a blocked client will not get through by waiting
+        _ok()
+        return data
     except Exception as e:
         _on_429(e)
         raise
@@ -148,9 +177,11 @@ class WorkdayCollector:
 
     def detail(self, board_token: str, job_id: str) -> dict:
         api, _ = board_urls(board_token)
+        _guard()
         _throttle()
         try:
             j = get_json(None, api + job_id)
+            _ok()
         except Exception as e:
             _on_429(e)
             raise

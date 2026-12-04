@@ -165,13 +165,23 @@ def is_older_than(posted_at, days: int) -> bool:
     return dt < datetime.now(timezone.utc) - timedelta(days=days)
 
 
+def excluded(title: str, kw: str) -> bool:
+    """An excluded word matches as whole words anywhere in the title. A word that starts with '^' matches only at the START
+    of the title ('^staff' removes 'Staff Data Scientist' but keeps 'Member of Technical Staff, AI')."""
+    if kw.startswith('^'):
+        k = norm(kw[1:]).strip()
+        t = norm(title).strip()
+        return bool(k) and (t == k or t.startswith(k + ' '))
+    return contains_phrase(title, kw)
+
+
 def match_profiles(job: dict, profiles: list[dict], ignore_location: bool = False, ignore_age: bool = False) -> list[int]:
     """Return ids of every active profile this job satisfies."""
     ids = []
     for p in profiles:
         if not any(contains_phrase(job['title'], t) for t in p['titles']):
             continue
-        if any(contains_phrase(job['title'], k) for k in p['exclude_keywords']):
+        if any(excluded(job['title'], k) for k in p['exclude_keywords']):
             continue
         if not ignore_age and p.get('max_age_days') and is_older_than(job.get('posted_at'), p['max_age_days']):
             continue

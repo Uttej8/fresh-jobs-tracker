@@ -30,22 +30,27 @@ a.apply{background:var(--ac);color:#fff;text-decoration:none;text-align:center;b
 .day{min-width:74px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px}.day.on{background:var(--ac);border-color:var(--ac);color:#fff}.day span{font-size:18px;font-weight:700}
 .ve{display:flex;gap:10px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--bd)}.ve:first-child{border:0}.ve a{color:var(--ac);word-break:break-all;font-size:13px}.ve select{padding:5px 8px;font-size:13px}
 @media(max-width:640px){header{position:static}.job{flex-direction:column}.ja{min-width:0}main{padding-top:10px}}
-#tz{padding:3px 10px;font-size:12px;border-radius:99px}</style></head><body>
-<header><div class="top"><h1>Find Job <span id="cnt" class="pill"></span><small id="upd"></small><select id="tz" title="Time zone"></select></h1>
+.tzw{position:relative;display:inline-block}.tzb{background:none;border:0;padding:0;font-size:12px;font-weight:600;color:var(--tx);cursor:pointer}.tzb:hover{color:var(--ac)}
+.menu{position:absolute;left:0;top:calc(100% + 8px);z-index:30;min-width:170px;background:var(--sf);border:1px solid var(--bd);border-radius:12px;box-shadow:var(--sh);padding:6px}.menu[hidden]{display:none}
+.menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:8px 10px;border-radius:8px;font-size:13px}.menu button:hover{background:var(--s2)}.menu button.on{color:var(--ac);font-weight:700}
+.fbtn{font-weight:600}.fbtn.open{border-color:var(--ac);box-shadow:0 0 0 2px color-mix(in srgb,var(--ac) 35%,transparent)}#fp{margin-top:8px}
+.tg{display:flex;flex-wrap:wrap;gap:10px;margin:8px 0 4px}.tgl{flex:1;min-width:210px;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border:1px solid var(--bd);border-radius:14px;background:var(--sf);color:var(--tx);font-size:14px;cursor:pointer}
+.tgl:has(.sw:checked){border-color:var(--ac)}
+input.sw{appearance:none;-webkit-appearance:none;flex:none;width:44px;height:26px;padding:0;border:0;border-radius:99px;background:var(--bd);position:relative;cursor:pointer;transition:.15s}
+input.sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 2px #0004}input.sw:checked{background:var(--ac)}input.sw:checked::after{left:21px}</style></head><body>
+<header><div class="top"><h1>Find Job <span id="cnt" class="pill"></span><small id="upd"></small><span class="tzw"><button id="tzb" class="tzb" title="Time zone"></button><div id="tzm" class="menu" hidden></div></span></h1>
 <div class="tools"><nav class="tabs" id="mt"><button data-v="jobs" class="on">Jobs</button><button data-v="vault">Applied <span id="vc"></span></button><button data-v="hidden">Hidden <span id="hcnt"></span></button></nav><button id="th" title="Light / dark"></button></div></div>
-<div id="fl"><div class="row"><input id="q" type="search" placeholder="Search company, title, location">
-<select id="pf"><option value="">All profiles</option></select>
-<select id="fr"><option value="4">Any age</option><option value="0">Last 3 hours</option><option value="1">Last 24 hours</option><option value="2">Last 3 days</option><option value="3">Last 7 days</option></select>
-<select id="sl"><option value="">Any salary</option><option value="listed">Salary listed</option><option value="100000">$100k+ / year</option><option value="150000">$150k+ / year</option><option value="200000">$200k+ / year</option></select>
-<select id="wp"><option value="">All workplaces</option><option>remote</option><option>hybrid</option><option>onsite</option><option>unspecified</option></select>
-<select id="ind"><option value="">All industries</option></select><select id="src"><option value="">All sources</option></select>
-<select id="so"><option value="">Sort: Recent</option><option value="posted">Sort: Posted date</option><option value="salary">Sort: Salary</option><option value="company">Sort: Company A-Z</option></select></div>
-<div class="row"><label><input id="nw" type="checkbox"> New this session</label><label><input id="un" type="checkbox" checked> Unclear locations</label><label><input id="sa" type="checkbox"> Show applied</label><label><input id="sh" type="checkbox"> Show hidden</label></div></div></header>
-<main><div id="jv"><div id="msg">Loading...</div><div id="list"></div><button id="more" hidden>Show more</button></div><div id="vv" hidden></div><div id="hv" hidden></div><p class="m" style="text-align:center;font-size:12px;margin-top:30px">Find Job · build 2026-11-29c</p></main>
+<div id="fl"><div class="row"><input id="q" type="search" placeholder="Search company, title or location"><select id="so"><option value="">Sort: Recent</option><option value="posted">Sort: Posted date</option><option value="salary">Sort: Salary</option><option value="company">Sort: Company A-Z</option></select><button id="fb" class="fbtn" aria-expanded="false">Filters</button></div>
+<div id="fp" hidden><div class="row"><select id="pf"><option value="">All profiles</option></select><select id="fr"><option value="4">Any age</option><option value="0">Last 3 hours</option><option value="1">Last 24 hours</option><option value="2">Last 3 days</option><option value="3">Last 7 days</option></select><select id="sl"><option value="">Any salary</option><option value="listed">Salary listed</option><option value="100000">$100k+ / year</option><option value="150000">$150k+ / year</option><option value="200000">$200k+ / year</option></select><select id="wp"><option value="">All workplaces</option><option>remote</option><option>hybrid</option><option>onsite</option><option>unspecified</option></select><select id="ind"><option value="">All industries</option></select><select id="src"><option value="">All sources</option></select></div>
+<div class="tg"><label class="tgl"><span>New this session</span><input id="nw" type="checkbox" class="sw"></label><label class="tgl"><span>Unclear locations</span><input id="un" type="checkbox" class="sw" checked></label><label class="tgl"><span>Show applied</span><input id="sa" type="checkbox" class="sw"></label><label class="tgl"><span>Show hidden</span><input id="sh" type="checkbox" class="sw"></label></div><div class="row" style="margin:2px 0 0"><button id="fclr" class="lk" hidden>Clear filters</button></div></div></div></header>
+<main><div id="jv"><div id="msg">Loading...</div><div id="list"></div><button id="more" hidden>Show more</button></div><div id="vv" hidden></div><div id="hv" hidden></div><p class="m" style="text-align:center;font-size:12px;margin-top:30px">Find Job · build 2026-12-06a</p></main>
 <div id="md" hidden></div><div id="toast"></div>
 <script>
 
+
 const CFG={url:'https://xjqfmfbshfdaxjrrffuh.supabase.co',key:'sb_publishable_WSygjuohJadasaSH-QdRrA__j1MzzO7'};
+
+
 
 // ==================================
 let COLS='company,title,location,workplace_type,freshness,freshness_label,new_this_session,possible_repost,application_url,source_id,location_confidence,salary,salary_max,salary_period,industry,posted_at,first_detected_at,profile_names';
@@ -82,6 +87,10 @@ function hvList(){const q=hq.toLowerCase();let h='';
     h=N.length?`<div class="card">${N.map(c=>`<div class="ve"><div><b>${esc(c)}</b> <span class="m">· ${cnt[c]||0} jobs right now</span></div><button data-a="hideco" data-c="${esc(c)}">Unhide</button></div>`).join('')}</div>`:`<p id="msg">${q?'No hidden company matches.':'No hidden companies.'}</p>`}
   $('hvl').innerHTML=h}
 document.addEventListener('input',e=>{if(e.target.id==='hq'){hq=e.target.value;hvList()}});
+function tzMenu(){$('tzb').textContent=TZ[tzk][1];$('tzm').innerHTML=Object.entries(TZ).map(([k,v])=>`<button data-a="tzset" data-v="${k}" class="${k===tzk?'on':''}">${v[1]}</button>`).join('')}
+let fopen=false;
+function toggleFilters(){fopen=!fopen;$('fp').hidden=!fopen;$('fb').classList.toggle('open',fopen);$('fb').setAttribute('aria-expanded',fopen)}
+function fcount(){let n=0;['pf','sl','wp','ind','src'].forEach(i=>{if($(i).value)n++});if($('fr').value!=='4')n++;if($('nw').checked)n++;if(!$('un').checked)n++;if($('sa').checked)n++;if($('sh').checked)n++;return n}
 function setTheme(t){document.documentElement.dataset.theme=t;sv('fjt_theme',t);$('th').innerHTML=(t==='dark'?SUN:MOON)}
 function toast(msg,undoId){const t=$('toast');t.innerHTML=esc(msg)+(undoId?'<button data-a="tundo" data-id="'+undoId+'">Undo</button>':'');t.style.display='flex';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',5000)}
 async function load(){
@@ -126,6 +135,7 @@ function render(){
   $('list').innerHTML=f.slice(0,shown).map(card).join('');$('more').hidden=f.length<=shown;
   $('vc').textContent=V.entries.filter(e=>e.day===ist()).length||'';
   $('hcnt').textContent=Object.keys(st.hidden).filter(u=>by[u]).length+Object.keys(st.hco||{}).length||'';
+  const fc=fcount();$('fb').textContent='Filters'+(fc?' · '+fc:'');$('fclr').hidden=!fc;
   if(view==='vault')vault();if(view==='hidden')hiddenView()}
 /* ---- "Did you apply?" pop-up ---- */
 function ask(){if(!P.length){$('md').hidden=true;return}
@@ -160,6 +170,9 @@ function exportCSV(){const r=xr();if(!r.length){toast('Nothing to export for tha
 /* ---- events ---- */
 const hc=c=>(st.hco||{})[c],job=k=>by[decodeURIComponent(k)],pend=j=>({url:j.application_url,company:j.company,title:j.title,location:j.location,salary:j.salary,source:j.source_id,folder:(j.profile_names||'').split(', ')[0]||'General',t:Date.now()});
 document.addEventListener('click',ev=>{
+  if(ev.target.closest('#tzb')){$('tzm').hidden=!$('tzm').hidden;return}
+  if(!ev.target.closest('#tzm'))$('tzm').hidden=true;
+  if(ev.target.closest('#fb')){toggleFilters();return}
   const ap=ev.target.closest('a.apply');if(ap){const j=job(ap.dataset.k);if(j&&!AP.has(j.application_url)&&!P.some(p=>p.url===j.application_url)){P.push(pend(j));away=false;saveAll();setTimeout(render,600)}return}
   const t=ev.target.closest('[data-a],[data-v]');if(!t)return;const a=t.dataset.a,v=t.dataset.v,id=t.dataset.id;
   if(t.parentElement.id==='mt'){view=v;$('hv').hidden=v!=='hidden';$('jv').hidden=$('fl').hidden=v!=='jobs';$('vv').hidden=v!=='vault';$('cnt').hidden=v!=='jobs';document.querySelectorAll('#mt button').forEach(b=>b.classList.toggle('on',b===t));render();return}
@@ -167,6 +180,7 @@ document.addEventListener('click',ev=>{
   else if(a==='undo'){const u=decodeURIComponent(t.dataset.k);V.entries=V.entries.filter(e=>e.url!==u);saveAll();render()}
   else if(a==='hsub'){hsub=v;hiddenView()}
   else if(a==='clearstale'){Object.keys(st.hidden).forEach(u=>{if(!by[u])delete st.hidden[u]});saveAll();render()}
+  else if(a==='tzset'){tzk=v;sv('fjt_tz',tzk);tzMenu();$('tzm').hidden=true;setUpd();render()}
   else if(a==='hideco'){const c=t.dataset.c;st.hco=st.hco||{};st.hco[c]?delete st.hco[c]:st.hco[c]=1;saveAll();render()}
   else if(a==='hide'){const u=decodeURIComponent(t.dataset.k);st.hidden[u]?delete st.hidden[u]:st.hidden[u]=1;saveAll();render()}
   else if(a==='yes'){const e=save(P[0],P[0].folder||'General');next();toast('Marked applied · '+e.folder,e.id)}
@@ -182,12 +196,11 @@ document.addEventListener('change',e=>{const t=e.target;
   else if(t.dataset.a==='mv'){const x=V.entries.find(e=>e.id===t.dataset.id);if(x){x.folder=t.value;saveAll();render()}}});
 ['q','pf','fr','sl','wp','ind','src','so','nw','un','sa','sh'].forEach(id=>$(id).addEventListener('input',()=>{shown=100;render()}));
 $('more').onclick=()=>{shown+=100;render()};
-$('th').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('md').hidden)next()});   // Esc = Not applied
+$('fclr').onclick=()=>{['pf','sl','wp','ind','src'].forEach(i=>$(i).value='');$('fr').value='4';$('nw').checked=false;$('un').checked=true;$('sa').checked=false;$('sh').checked=false;sv('fjt_pf','');shown=100;render()};$('th').onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark');
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(!$('tzm').hidden){$('tzm').hidden=true;return}if(!$('md').hidden)next()});   // Esc = Not applied
 addEventListener('blur',()=>{if(P.length)away=true});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(P.length)away=true}else setTimeout(back,200)});
 addEventListener('focus',()=>setTimeout(back,200));setInterval(back,700);
-$('tz').innerHTML=Object.entries(TZ).map(([k,v])=>`<option value="${k}"${k===tzk?' selected':''}>${v[1]}</option>`).join('');
-$('tz').onchange=()=>{tzk=$('tz').value;sv('fjt_tz',tzk);setUpd();render()};$('pf').addEventListener('input',()=>sv('fjt_pf',$('pf').value));
+tzMenu();$('pf').addEventListener('input',()=>sv('fjt_pf',$('pf').value));
 setTheme(document.documentElement.dataset.theme||'light');setInterval(load,10*60*1000);load().then(check);
 </script></body></html>
